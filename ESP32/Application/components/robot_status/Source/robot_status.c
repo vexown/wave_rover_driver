@@ -9,6 +9,7 @@
 /*******************************************************************************/
 #include "robot_status.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -17,6 +18,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "web_server.h"
+#include "ups_battery.h"
 
 /*******************************************************************************/
 /*                                  MACROS                                     */
@@ -26,7 +28,10 @@
 #define ROBOT_STATUS_OFFLINE_AFTER_MS   (3000)  // A node is offline when not heard from for this long (3 missed heartbeats)
 #define ROBOT_STATUS_TASK_STACK_SIZE    (4096)
 #define ROBOT_STATUS_TASK_PRIORITY      (tskIDLE_PRIORITY + 2)
-#define ROBOT_STATUS_JSON_MAX_LEN       (1024)
+/* Status JSON buffer: 1536 bytes. Calculated worst case 1152 bytes: 5 nodes with every field at its
+ * longest (info 95 characters, numbers 11 digits) = 1036, plus the opening 26 and the battery part 89,
+ * plus the terminator. The rest is margin for about one more node. */
+#define ROBOT_STATUS_JSON_MAX_LEN       (1536)
 #define ROBOT_STATUS_INFO_MAX_LEN       (96)
 
 /*******************************************************************************/
@@ -239,8 +244,11 @@ static void robot_status_task(void *pvParameters)
  * @brief Build the status of all nodes as JSON for the web page.
  *
  * Format: {"type":"status","nodes":[{"name":"..","state":"online|offline|never",
- *          "age":seconds since last heard,"fw":"..","uptime":seconds,"info":".."}, ...]}
+ *          "age":seconds since last heard,"fw":"..","uptime":seconds,"info":".."}, ...],
+ *          "battery":{"ok":true,"mv":..,"ma":..,"mw":..,"limit":true|false}}
  * "fw" is "" and "uptime" is -1 for nodes that send no heartbeat.
+ * "battery" is the UPS module's battery (see ups_battery.h): voltage in mV, current in mA
+ * (positive = discharging) and power in mW. It is {"ok":false} when it could not be read.
  *
  * @return Length of the JSON, or 0 if it did not fit in the buffer.
  */
@@ -305,9 +313,20 @@ static int build_status_json(char *json, size_t json_size)
         }
     }
 
+    /* Battery of the UPS module. Read here, once per status message: no task of its own needed. */
+    ups_battery_reading_t battery;
     if (used < (int)json_size)
     {
-        used += snprintf(json + used, json_size - used, "]}");
+        if (ups_battery_read(&battery) == ESP_OK)
+        {
+            used += snprintf(json + used, json_size - used,
+                             "],\"battery\":{\"ok\":true,\"mv\":%" PRId32 ",\"ma\":%" PRId32 ",\"mw\":%" PRId32 ",\"limit\":%s}}",
+                             battery.voltage_mv, battery.current_ma, battery.power_mw, battery.at_limit ? "true" : "false");
+        }
+        else
+        {
+            used += snprintf(json + used, json_size - used, "],\"battery\":{\"ok\":false}}");
+        }
     }
 
     if (used >= (int)json_size)

@@ -318,6 +318,12 @@ const char *HTML_PAGE = R"rawliteral(
     .node-state.offline { color: #f44336; }
     .node-state.never   { color: #9e9e9e; }
 
+    .battery-line {
+        padding: 8px 10px;
+    }
+
+    .battery-line .limit { color: #f44336; font-weight: bold; }
+
     .connection-status {
         text-align: center;
         padding: 10px;
@@ -561,6 +567,7 @@ const char *HTML_PAGE = R"rawliteral(
                 <tr><td colspan="5">Waiting for data...</td></tr>
             </tbody>
         </table>
+        <div class="battery-line" id="battery-line">Battery: waiting for data...</div>
     </div>
 
     <!-- Live Orientation Panel -->
@@ -782,6 +789,25 @@ const char *HTML_PAGE = R"rawliteral(
             });
         }
 
+        // Battery of the UPS module, sent with the STATUS panel data. Current: positive = discharging.
+        // Shown to 0.01 V, 0.01 A and 0.1 W: a pragmatic choice, enough for a power budget. The sensor
+        // resolves 4 mV and 0.1 mA (1 mA after the shunt swap), but finer digits would only flicker.
+        function updateBatteryLine(b) {
+            const line = document.getElementById('battery-line');
+            if (!b || !b.ok) {
+                line.textContent = 'Battery: not readable (UPS sensor not connected or UPS off)';
+                return;
+            }
+            const direction = b.ma < 0 ? 'charging' : 'discharging';
+            line.textContent = `Battery: ${(b.mv / 1000).toFixed(2)} V, ${direction} ${(Math.abs(b.ma) / 1000).toFixed(2)} A, ${(Math.abs(b.mw) / 1000).toFixed(1)} W`;
+            if (b.limit) {
+                const warn = document.createElement('span');
+                warn.className = 'limit';
+                warn.textContent = ' (at sensor limit: real current is higher)';
+                line.appendChild(warn);
+            }
+        }
+
         function initWebSocket() {
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const wsUrl = `${protocol}//${window.location.host}/ws`;
@@ -807,6 +833,7 @@ const char *HTML_PAGE = R"rawliteral(
                         updateOrientationDisplay(data.roll, data.pitch, data.yaw);
                     } else if (data.type === 'status') {
                         updateStatusPanel(data.nodes);
+                        updateBatteryLine(data.battery);
                     } else if (data.type === 'imu') {
                         // Legacy support for raw IMU data (fallback)
                         console.log('Received legacy raw IMU data - orientation fusion not available');

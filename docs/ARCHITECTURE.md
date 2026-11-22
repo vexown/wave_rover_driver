@@ -46,7 +46,7 @@ flowchart LR
     ESP <-->|WiFi STA<br/>HTTP + WebSocket| Browser[Browser]
     ESP -->|HTTPS GET firmware .bin| OTA[OTA server]
 
-    ESP --- I2C[I2C bus<br/>OLED · QMI8658 · AK09918]
+    ESP --- I2C[I2C bus<br/>OLED · QMI8658 · AK09918<br/>UPS INA219]
     ESP -.->|LEDC PWM + GPIO<br/>DIRECT mode, unused| Motors[On-board H-bridge<br/>not connected]
 ```
 
@@ -80,7 +80,8 @@ lowercase `include/` and `src/`.
 | `esp_now_comm`   | Thin ESP-NOW wrapper (init, peers, send) + the receive router | `esp_now_comm.h`, `esp_now_comm_callbacks.h` | no (WiFi task callbacks) |
 | `web_server`     | HTTP server, browser UI, WebSocket broadcast, HTTPS OTA, in-RAM log buffer | `web_server.h` | httpd's own task |
 | `motor_control`  | Reads Xbox frames from UART, drives the rover (direct or via ESP-NOW) and the RoArm-M3 | `motor_control.h`, `roarm_m3_motor_control.h` | `motor_task` |
-| `robot_status`   | Tracks which controllers of the robot are alive (heartbeats over ESP-NOW, or their regular data arriving) and pushes the list to the web page's STATUS panel | `robot_status.h`, `robot_status_msg.h` | `robot_status` |
+| `robot_status`   | Tracks which controllers of the robot are alive (heartbeats over ESP-NOW, or their regular data arriving) and pushes the list, plus the UPS battery values, to the web page's STATUS panel | `robot_status.h`, `robot_status_msg.h` | `robot_status` |
+| `ups_battery`    | Reads battery voltage and current from the INA219 on the Waveshare UPS Module 3S (I2C 0x41) | `ups_battery.h` | no (read by `robot_status`) |
 | `NaviLogging`    | Receives GPS fixes over ESP-NOW, stores the latest, logs it | `NaviLogging.h` | `navi_coordinates_processing_task` |
 | `IMU`            | QMI8658 (accel + gyro) and AK09918 (magnetometer) drivers + Fusion AHRS → roll/pitch/yaw | `IMU.h` (only `imu_init`) | two read tasks |
 | `Fusion`         | Third-party AHRS library (x-io Technologies), vendored – see `source_repo.md` | `Fusion.h` | no |
@@ -94,10 +95,11 @@ ESP-IDF built-ins left out).
 flowchart TD
     main[main / app_main.c]
 
-    main --> motor_control & web_server & IMU & NaviLogging & esp_now_comm & wifi_manager & oled_display & i2c_manager & robot_status & Common
+    main --> motor_control & web_server & IMU & NaviLogging & esp_now_comm & wifi_manager & oled_display & i2c_manager & robot_status & ups_battery & Common
 
     motor_control --> web_server & esp_now_comm & comms_uart & robot_status & Common
-    robot_status --> web_server
+    robot_status --> web_server & ups_battery
+    ups_battery --> i2c_manager
     web_server --> motor_control & oled_display & wifi_manager & Common
     IMU --> web_server & i2c_manager & Fusion & Common
     NaviLogging --> web_server & esp_now_comm & Common
@@ -129,7 +131,8 @@ failure** (no step aborts boot).
 |---|------|----------------|
 | 1 | `nvs_flash_init()` (erase + retry if corrupt) | WiFi stack stores calibration/credentials in NVS |
 | 2 | `comms_uart_init()` | Needed first so every later step can `LOG_TO_RPI` |
-| 3 | `i2c_manager_init()` | Bus must exist before OLED and IMU |
+| 3 | `i2c_manager_init()` | Bus must exist before OLED, UPS battery and IMU |
+| 3b | `ups_battery_init()` | Only registers the UPS's INA219 on the bus; the chip is first contacted by `robot_status` |
 | 4 | `oled_init()` | Sets global `oled_err`, which others check before drawing |
 | 5 | `esp_netif_init()`, default event loop, default STA netif | Prerequisites for WiFi |
 | 6 | `wifi_manager_init()` | **Blocks** until connected or retries exhausted |
@@ -366,6 +369,29 @@ UART bridge and must match.
 To add a controller: add it to `robot_node_t` and to `nodes[]` in
 `robot_status.c`, plus its flag names if it sends heartbeats.
 
+**UPS battery.** The robot, except the arm, runs on a Waveshare UPS Module 3S
+(3S Li-ion). Its INA219, a current and voltage monitor chip (explained in
+`ups_battery.h`), measures the battery across a shunt on the UPS board, so
+the current is the battery's: positive while discharging, negative while
+charging. The UPS's I2C header (GND, SCL, SDA only; its level jumper J1 on 3V3)
+is wired to this board's I2C bus. `robot_status_task` calls
+`ups_battery_read()` once per second and adds `"battery":{"ok","mv","ma","mw","limit"}`
+to the status message; the page shows it as one line under the table.
+- The chip averages 128 samples (68 ms) per reading, to smooth out the motors' PWM.
+- It can measure at most 320 mV across the shunt. With the shunt the UPS board ships
+  with (0.1 ohm) that is 3.2 A, which the wheel motors alone can exceed. `limit`
+  is set when the reading is at that end; a short peak beyond it only lowers the
+  average. `UPS_BATTERY_SHUNT_MILLIOHM` must match the fitted shunt.
+- When the INA219 does not answer, it is looked for again each second with
+  `i2c_master_probe()`, which logs nothing, and the page says the battery is not readable.
+- On the UPS board the INA219's IN- is on the battery side of the shunt (wiring
+  in `ups_battery.h`). The chip measures its bus voltage at IN-, so that is
+  already the battery-side voltage, and the chip reads discharging as negative,
+  which the driver flips. Under load the cells still sag, so an idle reading is
+  the one to judge the charge by.
+- Not tested on hardware yet: the first test should show "discharging" with the
+  charger unplugged; if not, the board is not wired as its schematic shows.
+
 ---
 
 ## 6. Safety stops
@@ -409,6 +435,7 @@ fires after `UART_SILENCE_STOP_MS` (**500 ms**) without UART data.
 | Motor mode | `mode` in `init_components()` (`app_main.c`) |
 | UART baud/pins | `comms_uart.h` |
 | I2C pins/freq | `i2c_manager.h` |
+| UPS shunt value, INA219 address | `UPS_BATTERY_SHUNT_MILLIOHM`, `UPS_BATTERY_I2C_ADDR` in `ups_battery.h` |
 | ESP-IDF options | `Application/sdkconfig` (edit via `./Configure.sh`) |
 
 ---

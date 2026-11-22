@@ -33,6 +33,7 @@ idf_component_register(SRCS "app_main.c"
                                 esp_now_comm
                                 wifi_manager
                                 robot_status
+                                ups_battery
                       )
 
 

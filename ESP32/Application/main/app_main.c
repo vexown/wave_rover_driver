@@ -32,6 +32,7 @@
 #include "esp_now_comm_callbacks.h"
 #include "wifi_manager.h"
 #include "robot_status.h"
+#include "ups_battery.h"
 
 /*******************************************************************************/
 /*                                 MACROS                                      */
@@ -244,6 +245,19 @@ static void init_components(void)
     else
     {
         LOG_TO_RPI("I2C Manager Initialized.");
+    }
+
+    /******************************* UPS Battery *******************************/
+    /* Only registers the UPS's INA219 on the bus; it is read later by robot_status */
+    LOG_TO_RPI("Initializing UPS Battery...");
+    esp_err_t ups_err = ups_battery_init();
+    if (ups_err != ESP_OK)
+    {
+        LOG_TO_RPI("UPS Battery initialization failed: %s", esp_err_to_name(ups_err)); // Log the error but continue execution: only the battery values on the STATUS panel are affected
+    }
+    else
+    {
+        LOG_TO_RPI("UPS Battery Initialized.");
     }
 
     /******************************* OLED Display *******************************/

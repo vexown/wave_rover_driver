@@ -10,6 +10,9 @@
  *  - Nodes that already send other data regularly are marked as seen when
  *    that data arrives (robot_status_mark_seen).
  * A node is online when it was heard from within the last 3 s.
+ *
+ * The same message also carries the UPS battery's voltage, current and power
+ * (ups_battery.h), read once per second.
  ******************************************************************************/
 #ifndef ROBOT_STATUS_H
 #define ROBOT_STATUS_H
