@@ -379,7 +379,8 @@ is wired to this board's I2C bus. `robot_status_task` calls
 to the status message; the page shows it as one line under the table.
 - The chip averages 128 samples (68 ms) per reading, to smooth out the motors' PWM.
 - It can measure at most 320 mV across the shunt. With the shunt the UPS board ships
-  with (0.1 ohm) that is 3.2 A, which the wheel motors alone can exceed. `limit`
+  with (0.1 ohm) that is 3.2 A, which the wheel motors alone can exceed, so on the
+  robot it was replaced by a 0.01 ohm one: 32 A, in 1 mA steps. `limit`
   is set when the reading is at that end; a short peak beyond it only lowers the
   average. `UPS_BATTERY_SHUNT_MILLIOHM` must match the fitted shunt.
 - When the INA219 does not answer, it is looked for again each second with
@@ -389,8 +390,10 @@ to the status message; the page shows it as one line under the table.
   already the battery-side voltage, and the chip reads discharging as negative,
   which the driver flips. Under load the cells still sag, so an idle reading is
   the one to judge the charge by.
-- Not tested on hardware yet: the first test should show "discharging" with the
-  charger unplugged; if not, the board is not wired as its schematic shows.
+- Tested on the robot (2026-11-29, 0.01 ohm shunt, I2C at 400 kHz with the cable to
+  the UPS): "discharging" with the charger unplugged and "charging" with it plugged
+  in, so the board is wired as its schematic shows; OLED and IMU kept working.
+  The current has not been checked against a meter in series.
 
 ---
 

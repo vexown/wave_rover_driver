@@ -29,7 +29,9 @@
  *  - BRNG (bit 13) = 0: bus voltage range 16 V. Calculated: a full 3S pack is 3 x 4.2 V = 12.6 V,
  *    which fits, and 16 V is the smaller of the two ranges.
  *  - PG (bits 12-11) = 11: shunt voltage range +-320 mV, the largest one ([DS] Table 4). Calculated:
- *    even this range ends at 3.2 A with the fitted 0.1 ohm shunt, below what the motors draw.
+ *    with the fitted 0.01 ohm shunt that is +-32 A, above the about 9.6 A of all four wheel motors at
+ *    stall (4 x 2.4 A, motor rating from the robot's hardware list). With the original 0.1 ohm shunt
+ *    even this range ended at 3.2 A.
  *  - BADC (bits 10-7) and SADC (bits 6-3) = 1111: average 128 samples, 68.10 ms per result
  *    ([DS] Table 5). Pragmatic choice: the longest averaging available, to smooth out the ripple
  *    of the motors' PWM. It costs nothing here, because the values are read only once per second.
@@ -62,9 +64,10 @@
 #define INA219_BUS_SHIFT            3
 
 /* I2C clock for this chip: 400 kHz. Chosen to match the OLED and IMU on the same bus; the INA219 allows up
- * to 2.56 MHz ([DS] 7.6). Assumption, not tested yet: that 400 kHz still works with the extra cable to
- * the UPS board, which adds capacitance to the whole bus. If transfers fail at the first test, try
- * 100 kHz (I2C_MANAGER_DEFAULT_FREQ in i2c_manager.h for the whole bus). */
+ * to 2.56 MHz ([DS] 7.6). The extra cable to the UPS board adds capacitance to the whole bus; on the
+ * robot 400 kHz still worked with it (2026-11-29: UPS readings, OLED and IMU all working). Not measured
+ * on a scope. If transfers start to fail, for example with a longer cable, try 100 kHz
+ * (I2C_MANAGER_DEFAULT_FREQ in i2c_manager.h for the whole bus). */
 #define UPS_BATTERY_I2C_SPEED_HZ    400000
 
 /* How long one probe, register read or write may take before it gives up: 50 ms. This includes waiting
@@ -184,8 +187,8 @@ esp_err_t ups_battery_read(ups_battery_reading_t *reading)
      * the module side (see the wiring in ups_battery.h). While discharging, current flows out of the
      * battery from IN- to IN+, so IN- is the higher one and the reading is negative. The minus sign
      * turns that into the convention of this driver: positive = discharging.
-     * Check at the first test: with the charger unplugged the page must say "discharging". If it says
-     * "charging", the board is not wired as [SCH] shows. */
+     * Checked on the robot, 2026-11-29: "discharging" with the charger unplugged, "charging" with it
+     * plugged in, so the board is wired as [SCH] shows. */
     int32_t current_ma = -shunt_counts * INA219_SHUNT_LSB_UV / UPS_BATTERY_SHUNT_MILLIOHM;
 
     /* Battery voltage: the bus voltage is measured at IN- ([DS] 8.5, 9.2.2), which is on the battery side

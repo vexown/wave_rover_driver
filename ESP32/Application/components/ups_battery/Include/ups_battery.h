@@ -49,12 +49,14 @@ extern "C" {
  * 1000001 = 0x41, which matches the "0x41" label next to the chip in [SCH]. */
 #define UPS_BATTERY_I2C_ADDR        0x41
 
-/* Value of the shunt R27 on the UPS board, in milliohms. [SCH] gives R27 as 0.1 ohm, 1 %, 2512, and the
- * fitted part is marked R100 (checked on the robot's board, 2026-11-22).
+/* Value of the shunt R27 on the UPS board, in milliohms. [SCH] gives R27 as 0.1 ohm, 1 %, 2512. On the
+ * robot's board it was replaced by an Isabellenhuette SMS-R010-1.0, 0.01 ohm, 2512 (part number from the
+ * order; the user soldered it in, 2026-11-29), because the motors draw more than 0.1 ohm can measure.
  * The INA219 reads at most 320 mV across the shunt ([DS] 7.5, PGA = /8), so the largest current it
- * can measure is 320 mV / shunt: 3.2 A with 100 mOhm, 32 A with 10 mOhm.
+ * can measure is 320 mV / shunt: 3.2 A with 100 mOhm, 32 A with 10 mOhm. Resolution, calculated:
+ * 10 uV per count / 10 mOhm = 1 mA.
  * Change this when the shunt is replaced. */
-#define UPS_BATTERY_SHUNT_MILLIOHM  100
+#define UPS_BATTERY_SHUNT_MILLIOHM  10
 
 /*******************************************************************************/
 /*                                DATA TYPES                                   */
