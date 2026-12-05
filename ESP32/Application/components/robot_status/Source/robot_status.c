@@ -84,7 +84,6 @@ static const flag_name_t motor_flag_names[] =
 /* Services of the Raspberry Pi, named when they are NOT running */
 static const flag_name_t pi_service_names[] =
 {
-    { ROBOT_PI_FLAG_XBOXDRV,      "xboxdrv" },
     { ROBOT_PI_FLAG_SERIAL_NODES, "serial nodes" },
     { ROBOT_PI_FLAG_IMU_PARSER,   "IMU parser" },
     { ROBOT_PI_FLAG_GPS_PARSER,   "GPS parser" },

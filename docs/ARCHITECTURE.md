@@ -36,7 +36,7 @@ wired; everything else is wireless.
 
 ```mermaid
 flowchart LR
-    Xbox[Xbox 360 controller] -->|USB receiver| RPi[Raspberry Pi<br/>upper computer]
+    Xbox[Xbox 360 controller] -->|USB receiver on the<br/>handheld ground station,<br/>FPV radio link| RPi[Raspberry Pi<br/>upper computer]
     RPi <-->|UART0 @ 921600<br/>controller frames in,<br/>logs + IMU out| ESP[ESP32<br/>this firmware]
 
     ESP -->|ESP-NOW<br/>'L:&lt;pwm&gt;&#124;R:&lt;pwm&gt;'| MC[Motor-controller ESP32<br/>+ external H-bridges]
@@ -199,7 +199,9 @@ Parsing is `strstr` per key, and a missing key reads as 0. The axis/button
 mapping (determined experimentally) is documented in the comment on
 `parse_xbox_data()`.
 
-The RPi sends these frames only while a controller is in use. On the same UART
+The controller's receiver is on the handheld ground station, which sends the
+frames to the RPi over the FPV radio link (see the wave_rover_wireless and
+wave_rover_pi repos). The RPi sends them only while a controller is in use. On the same UART
 it also sends a **status line** once per second, always (see 5.6). `motor_task`
 hands each read to `robot_status_handle_pi_line()` first, and skips the frame
 parsing when the read held a status line and no frame.

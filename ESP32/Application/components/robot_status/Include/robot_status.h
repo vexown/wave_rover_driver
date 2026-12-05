@@ -30,7 +30,7 @@ extern "C" {
  * STATUS_SERVICES in the Pi's UART bridge (wave_rover_pi repo). The Pi is not an ESP-NOW node,
  * so these are not in robot_status_msg.h, which is shared with the ESP-NOW nodes. */
 #define ROBOT_PI_FLAG_CONTROLLER_ACTIVE (1U << 0)   // The Pi is sending Xbox controller frames
-#define ROBOT_PI_FLAG_XBOXDRV           (1U << 1)   // Xbox controller driver service is running
+/* (1U << 1) is unused */
 #define ROBOT_PI_FLAG_SERIAL_NODES      (1U << 2)   // ROS serial nodes service is running
 #define ROBOT_PI_FLAG_IMU_PARSER        (1U << 3)   // ROS IMU parser service is running
 #define ROBOT_PI_FLAG_GPS_PARSER        (1U << 4)   // ROS GPS parser service is running
