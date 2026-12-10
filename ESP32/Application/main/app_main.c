@@ -25,7 +25,6 @@
 #include "motor_control.h"
 #include "oled_display.h"
 #include "web_server.h"
-#include "NaviLogging.h"
 #include "i2c_manager.h"
 #include "IMU.h"
 #include "esp_now_comm.h"
@@ -37,7 +36,7 @@
 /*******************************************************************************/
 /*                                 MACROS                                      */
 /*******************************************************************************/
-#define FW_VERSION "01.21" // Firmware version (MAJOR.MINOR)
+#define FW_VERSION "01.22" // Firmware version (MAJOR.MINOR)
 
 #define TASK_APP_MAIN_PERIOD_TICKS pdMS_TO_TICKS(2000)
 
@@ -405,18 +404,6 @@ static void init_components(void)
     else
     {
         LOG_TO_RPI("Motor Control Initialized.");
-    }
-
-    /******************************* NaviLogging *******************************/
-    LOG_TO_RPI("Initializing NaviLogging (ESP-NOW receiver)...");
-    esp_err_t navi_err = NaviLogging_init();
-    if (navi_err != ESP_OK)
-    {
-        LOG_TO_RPI("NaviLogging initialization failed: %s", esp_err_to_name(navi_err)); // Log the error but continue execution
-    }
-    else
-    {
-        LOG_TO_RPI("NaviLogging Initialized.");
     }
 
     /******************************* IMU Initialization *******************************/

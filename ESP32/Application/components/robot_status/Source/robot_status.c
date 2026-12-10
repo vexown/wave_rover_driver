@@ -62,7 +62,6 @@ static robot_node_entry_t nodes[ROBOT_NODE_COUNT] =
     [ROBOT_NODE_DRIVER] = { .name = "Driver (this board)" },
     [ROBOT_NODE_ARM]    = { .name = "RoArm-M3" },
     [ROBOT_NODE_MOTOR]  = { .name = "Motor controller" },
-    [ROBOT_NODE_GPS]    = { .name = "GPS / navigation", .seen_info = "coordinates received over ESP-NOW" },
     [ROBOT_NODE_PI]     = { .name = "Raspberry Pi",     .seen_info = "Xbox frames received over UART, no status line" },
 };
 

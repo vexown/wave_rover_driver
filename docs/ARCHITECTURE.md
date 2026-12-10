@@ -41,7 +41,6 @@ flowchart LR
 
     ESP -->|ESP-NOW<br/>'L:&lt;pwm&gt;&#124;R:&lt;pwm&gt;'| MC[Motor-controller ESP32<br/>+ external H-bridges]
     ESP -->|ESP-NOW<br/>roarm_message_t + JSON| ARM[RoArm-M3 ESP32]
-    GPS[Navi / GPS ESP32] -->|ESP-NOW<br/>navi_coordinates_type| ESP
 
     ESP <-->|WiFi STA<br/>HTTP + WebSocket| Browser[Browser]
     ESP -->|HTTPS GET firmware .bin| OTA[OTA server]
@@ -56,7 +55,6 @@ ESP-NOW peers are identified by **hard-coded MAC addresses**:
 |------------------------|-------------------------|--------------------------------------------------------|
 | Motor-controller ESP32 | `motor_controller_mac`  | `motor_control/Source/motor_control.c`                 |
 | RoArm-M3               | `roarm_mac`             | `motor_control/Source/roarm_m3_motor_control.c`        |
-| Navi / GPS sender      | `navi_esp32_mac`        | `NaviLogging/Source/NaviLogging.c`                     |
 
 ESP-NOW peers are added with `channel = 0`, i.e. they use whatever channel the
 WiFi STA connection ended up on. The other devices have to be on that same
@@ -82,7 +80,6 @@ lowercase `include/` and `src/`.
 | `motor_control`  | Reads Xbox frames from UART, drives the rover (direct or via ESP-NOW) and the RoArm-M3 | `motor_control.h`, `roarm_m3_motor_control.h` | `motor_task` |
 | `robot_status`   | Tracks which controllers of the robot are alive (heartbeats over ESP-NOW, or their regular data arriving) and pushes the list, plus the UPS battery values, to the web page's STATUS panel | `robot_status.h`, `robot_status_msg.h` | `robot_status` |
 | `ups_battery`    | Reads battery voltage and current from the INA219 on the Waveshare UPS Module 3S (I2C 0x41) | `ups_battery.h` | no (read by `robot_status`) |
-| `NaviLogging`    | Receives GPS fixes over ESP-NOW, stores the latest, logs it | `NaviLogging.h` | `navi_coordinates_processing_task` |
 | `IMU`            | QMI8658 (accel + gyro) and AK09918 (magnetometer) drivers + Fusion AHRS → roll/pitch/yaw | `IMU.h` (only `imu_init`) | two read tasks |
 | `Fusion`         | Third-party AHRS library (x-io Technologies), vendored – see `source_repo.md` | `Fusion.h` | no |
 
@@ -95,26 +92,21 @@ ESP-IDF built-ins left out).
 flowchart TD
     main[main / app_main.c]
 
-    main --> motor_control & web_server & IMU & NaviLogging & esp_now_comm & wifi_manager & oled_display & i2c_manager & robot_status & ups_battery & Common
+    main --> motor_control & web_server & IMU & esp_now_comm & wifi_manager & oled_display & i2c_manager & robot_status & ups_battery & Common
 
     motor_control --> web_server & esp_now_comm & comms_uart & robot_status & Common
     robot_status --> web_server & ups_battery
     ups_battery --> i2c_manager
     web_server --> motor_control & oled_display & wifi_manager & Common
     IMU --> web_server & i2c_manager & Fusion & Common
-    NaviLogging --> web_server & esp_now_comm & Common
-    esp_now_comm --> NaviLogging & robot_status & Common
+    esp_now_comm --> robot_status & Common
     oled_display --> i2c_manager
     Common --> comms_uart
 ```
 
-Two dependency cycles exist and are worth knowing about before refactoring:
-
-- `motor_control` ⇄ `web_server`: the web UI calls `motor_move_*`, and
-  `motor_control` calls `web_server_print` for status messages.
-- `esp_now_comm` ⇄ `NaviLogging`: the receive router in
-  `esp_now_comm_callbacks.c` calls into `NaviLogging`, and `NaviLogging`
-  registers its peer through `esp_now_comm`.
+One dependency cycle exists and is worth knowing about before refactoring:
+`motor_control` ⇄ `web_server`: the web UI calls `motor_move_*`, and
+`motor_control` calls `web_server_print` for status messages.
 
 `web_server_print` is used as a general-purpose "status log" by several
 components, which is why so much depends on `web_server`.
@@ -140,9 +132,8 @@ failure** (no step aborts boot).
 | 8 | `web_server_init()` | Starts httpd and registers URIs |
 | 8b | `robot_status_init(FW_VERSION)` | Needs the web server (pushes to its WebSocket) |
 | 9 | `motor_init(ESP_NOW_MOTOR_CONTROLLER)` | Adds peers (motor controller: fatal on failure; RoArm: reported only), starts `motor_task` |
-| 10 | `NaviLogging_init()` | Adds GPS peer, starts its task |
-| 11 | `imu_init()` | Probes sensors, starts both IMU read tasks |
-| 12 | `print_system_info()` | Chip/flash/MAC to UART, OLED and web log |
+| 10 | `imu_init()` | Probes sensors, starts both IMU read tasks |
+| 11 | `print_system_info()` | Chip/flash/MAC to UART, OLED and web log |
 
 The motor mode is chosen at compile time by the `mode` variable in
 `init_components()`.
@@ -160,7 +151,6 @@ bootloader roll back to the previous image.
 |------|------------|--------|----------|
 | `app_main` | ESP-IDF | 2 s | default main task |
 | `motor_task` | `motor_control.c` | UART read (100 ms timeout) + 20 ms delay | idle + 5 |
-| `navi_coordinates_processing_task` | `NaviLogging.c` | 1 s | idle + 2 |
 | `robot_status` | `robot_status.c` | 1 s | idle + 2 |
 | `accel_gyro_data_read` | `IMU.cpp` | 50 ms (`vTaskDelayUntil`) | idle + 1 |
 | `magnetometer_data_read` | `IMU.cpp` | 50 ms (`vTaskDelayUntil`) | idle + 1 |
@@ -202,7 +192,7 @@ mapping (determined experimentally) is documented in the comment on
 The controller's receiver is on the handheld ground station, which sends the
 frames to the RPi over the FPV radio link (see the wave_rover_wireless and
 wave_rover_pi repos). The RPi sends them only while a controller is in use. On the same UART
-it also sends a **status line** once per second, always (see 5.6). `motor_task`
+it also sends a **status line** once per second, always (see 5.5). `motor_task`
 hands each read to `robot_status_handle_pi_line()` first, and skips the frame
 parsing when the read held a status line and no frame.
 
@@ -274,20 +264,7 @@ AK09918 ─┘    (magnetometer task writes                  └─► LOG_TO_RP
 Uses 9-DOF fusion when magnetometer data is available and falls back to 6-DOF
 otherwise. Sample period is 50 ms (`FUSION_SAMPLE_PERIOD`).
 
-### 5.3 GPS (NaviLogging)
-
-ESP-NOW receive → `on_data_recv_callback()` in `esp_now_comm_callbacks.c` (after
-heartbeats have been filtered out, see 5.6) routes by sender MAC → `NaviLogging_handle_received_coords()` checks that the length
-equals `sizeof(navi_coordinates_type)` and copies it under a mutex with a
-non-blocking take → the 1 s task logs new fixes to the RPi.
-
-The payload is the raw C struct, so **sender and receiver must agree on the
-exact layout** of `navi_coordinates_type` (doubles + ints, native padding).
-
-To accept data from a new ESP-NOW sender, add a MAC branch in
-`on_data_recv_callback()`.
-
-### 5.4 Web server
+### 5.3 Web server
 
 | URI | Purpose |
 |-----|---------|
@@ -296,7 +273,7 @@ To accept data from a new ESP-NOW sender, add a MAC branch in
 | `/print` | Returns the `web_server_print` log buffer |
 | `/ota` | Starts HTTPS OTA from `FIRMWARE_UPGRADE_URL` (`web_server.c`), server cert in `certs/`. See below |
 | `/reset` | Reboots |
-| `/ws` | WebSocket; JSON messages are pushed to all connected clients and the page picks a handler by their `"type"`: `imu_orientation` (every IMU sample) and `status` (once per second, see 5.6). Send with `web_server_ws_broadcast_text()` |
+| `/ws` | WebSocket; JSON messages are pushed to all connected clients and the page picks a handler by their `"type"`: `imu_orientation` (every IMU sample) and `status` (once per second, see 5.5). Send with `web_server_ws_broadcast_text()` |
 
 **OTA failure reporting.** `perform_ota_update()` first opens a plain TLS
 connection to the server with `esp-tls` (`ota_check_server()`), because
@@ -321,11 +298,11 @@ rover.
 The Xbox path sends nothing while the stick is centred (ESP-NOW mode), so the
 two control paths don't fight. If both are active, the last packet wins.
 
-### 5.5 Logging: where output goes
+### 5.4 Logging: where output goes
 
 | Mechanism | Destination | Used for |
 |-----------|-------------|----------|
-| `LOG_TO_RPI(...)` | UART0 → RPi | Boot log, IMU data, GPS, ESP-NOW events |
+| `LOG_TO_RPI(...)` | UART0 → RPi | Boot log, IMU data, ESP-NOW events |
 | `web_server_print(...)` | RAM buffer served at `/print` | Status/errors from most components |
 | `ESP_LOGx(TAG, ...)` | ESP-IDF console on **UART1** (TX GPIO17 / RX GPIO16, set in `sdkconfig`), not visible through `Monitor.sh` | Low-level debug |
 | `oled_write_string` | OLED, 4 lines | Version, WiFi status, IP, OTA progress |
@@ -333,7 +310,7 @@ two control paths don't fight. If both are active, the last packet wins.
 UART0 carries **both** the control frames coming in and the logs going out, so
 the RPi side has to separate log lines from its own traffic.
 
-### 5.6 Robot status (STATUS panel)
+### 5.5 Robot status (STATUS panel)
 
 The web page shows one row per controller of the robot: online/offline,
 firmware version, uptime and details. `robot_status` keeps the table and
@@ -347,7 +324,6 @@ since boot". How each one is heard from:
 |------------|----------------|-------|
 | This board | Always online (it is the one reporting); shows `FW_VERSION`, uptime, WiFi signal | `robot_status_task` |
 | Raspberry Pi | Status line over UART once per second, sent whether or not a controller is in use (see the wave_rover_pi repo for the sending side). An Xbox frame also counts | `motor_task` → `robot_status_handle_pi_line`, `process_xbox_input` → `robot_status_mark_seen` |
-| GPS / navigation | Coordinates arrived over ESP-NOW | `on_data_recv_callback` → `robot_status_mark_seen` |
 | RoArm-M3 | Heartbeat over ESP-NOW (see the wave_rover_RoArmM3 repo for the sending side) | `on_data_recv_callback` → `robot_status_handle_heartbeat` |
 | Motor controller | Heartbeat over ESP-NOW (see the wave_rover_motor_driver repo for the sending side) | `on_data_recv_callback` → `robot_status_handle_heartbeat` |
 
@@ -356,7 +332,8 @@ second, starting with the bytes `'R','S'` and a protocol version. It carries
 the node id, uptime, flag bits, a last-error code and the firmware version.
 `on_data_recv_callback()` checks for it first, whoever the sender is, and does
 not log it. A packet counts as a heartbeat only when it has both the exact
-length and the two leading bytes; anything else goes on to the MAC routing.
+length and the two leading bytes; anything else is logged to the RPi as
+unexpected ESP-NOW data.
 The header is shared: every repo that sends heartbeats keeps an
 identical copy, and a layout change needs a new `ROBOT_STATUS_PROTO_VERSION`.
 
@@ -476,7 +453,7 @@ tested by adding a `test/` folder that registers Unity `TEST_CASE`s
 | Change a controller button mapping | `process_xbox_input()` in `motor_control.c` |
 | Add a field to the RPi→ESP32 frame | `xbox_controller_t` + `fields[]`/`values[]` in `parse_xbox_data()`, plus the RPi sender |
 | Add a new arm command | `roarm_m3_motor_control.c/.h` (new `T` code helper) |
-| Show a new controller in the STATUS panel | `robot_node_t` in `robot_status_msg.h`, `nodes[]` in `robot_status.c` (see 5.6) |
+| Show a new controller in the STATUS panel | `robot_node_t` in `robot_status_msg.h`, `nodes[]` in `robot_status.c` (see 5.5) |
 | Handle a new ESP-NOW sender | MAC + branch in `esp_now_comm_callbacks.c`, `esp_now_comm_add_peer()` in the owning component |
 | Add a web endpoint | `httpd_uri_t` + handler + `httpd_register_uri_handler` in `web_server.c` |
 | Change what the IMU publishes | `task_read_qmi8658_data()` in `IMU.cpp` |

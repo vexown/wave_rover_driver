@@ -27,7 +27,6 @@ idf_component_register(SRCS "app_main.c"
                                 motor_control
                                 oled_display
                                 web_server
-                                NaviLogging
                                 i2c_manager
                                 IMU
                                 esp_now_comm

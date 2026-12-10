@@ -24,7 +24,6 @@ typedef enum
     ROBOT_NODE_DRIVER = 0,  /* wave_rover_driver board itself (never sent, used on the driver only) */
     ROBOT_NODE_ARM,         /* RoArm-M3 ESP32 */
     ROBOT_NODE_MOTOR,       /* Motor controller ESP32 */
-    ROBOT_NODE_GPS,         /* GPS / navigation ESP32 */
     ROBOT_NODE_PI,          /* Raspberry Pi */
     ROBOT_NODE_COUNT
 } robot_node_t;
