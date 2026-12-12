@@ -170,6 +170,19 @@ void roarm_control_gripper(float angle_rad);
 void roarm_control_light(uint8_t brightness);
 
 /**
+ * @brief Send the arm a request to draw a glyph in the air with its LED ({"T":130,"glyph":"7"})
+ *
+ * @details The arm draws one glyph at a time and refuses other commands while it draws.
+ *          Which glyphs it knows (the digits 0-9 for now) and how it draws them is defined
+ *          in the wave_rover_RoArmM3 repo.
+ *
+ * @param glyph The glyph's name: one printable character, not '"' or '\\' (it goes into JSON)
+ * @return ESP_ERR_INVALID_ARG for a character that is not allowed, otherwise the result of
+ *         the ESP-NOW send
+ */
+esp_err_t roarm_send_draw_glyph(char glyph);
+
+/**
  * @brief Demo function: Demonstrate various movements
  *
  */

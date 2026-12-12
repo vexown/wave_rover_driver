@@ -135,6 +135,16 @@ void roarm_control_light(uint8_t brightness)
     roarm_send_json_cmd(roarm_mac, json);
 }
 
+esp_err_t roarm_send_draw_glyph(char glyph)
+{
+    /* Printable ASCII only, and no character that would need escaping inside a JSON string */
+    if (glyph < '!' || glyph > '~' || glyph == '"' || glyph == '\\') return ESP_ERR_INVALID_ARG;
+
+    char json[32];
+    snprintf(json, sizeof(json), "{\"T\":130,\"glyph\":\"%c\"}", glyph);
+    return roarm_send_json_cmd(roarm_mac, json);
+}
+
 void roarm_demo(void)
 {
     vTaskDelay(pdMS_TO_TICKS(2000));  /* Wait for initialization */

@@ -192,9 +192,26 @@ mapping (determined experimentally) is documented in the comment on
 The controller's receiver is on the handheld ground station, which sends the
 frames to the RPi over the FPV radio link (see the wave_rover_wireless and
 wave_rover_pi repos). The RPi sends them only while a controller is in use. On the same UART
-it also sends a **status line** once per second, always (see 5.5). `motor_task`
-hands each read to `robot_status_handle_pi_line()` first, and skips the frame
-parsing when the read held a status line and no frame.
+it also sends a **status line** once per second, always (see 5.5), and a **draw
+request line** when the handheld asks the arm to draw a glyph (below).
+`motor_task` hands each read to `robot_status_handle_pi_line()` and
+`handle_draw_line()` first, and parses a frame when the read holds one, or when
+it holds none of the known lines (so garbage counts as a parse failure).
+
+**Draw request from the RPi** (`handle_draw_line()` in `motor_control.c`): one
+text line, `$DRAW,<seq>,<glyph>*<checksum>\n`. `<seq>` numbers the request,
+`<glyph>` is one character (e.g. a digit) and the checksum is
+the XOR of all characters between `$` and `*` as two hex digits, as in the RPi
+status line (5.5); a line that is cut off or fails the checksum is ignored. The
+handheld repeats each request for a while so lost radio packets do not lose it,
+always with the same `<seq>` (see the wave_rover_wireless and wave_rover_pi
+repos). Only a `<seq>` different from the last one starts a drawing: the board
+sends draw glyph (`{"T":130,"glyph":"<glyph>"}`) to the arm `DRAW_SEND_COUNT`
+(3) times, `DRAW_SEND_INTERVAL_MS` (100 ms) apart, from `draw_send_pending()`
+on each pass of `motor_task`. Copies because the arm drops a command that
+arrives while it is still handling the previous one (e.g. a jog command); once
+it draws it refuses the rest, so it draws once (see the wave_rover_RoArmM3
+repo). Driving is not blocked while the arm draws.
 
 **Controller mapping** (`process_xbox_input()`):
 
@@ -245,6 +262,7 @@ which picks the backend from the mode stored by `motor_init()`. The public
 | 104 | Move to XYZ | `roarm_move_xyz` |
 | 106 | Gripper angle | `roarm_control_gripper` |
 | 114 | LED brightness | `roarm_control_light` |
+| 130 | Draw a glyph in the air with the LED (`"glyph"`: one character) | `roarm_send_draw_glyph` (sent from `draw_send_pending` in `motor_control.c`) |
 | 123 | Constant-speed joint move (axis, cmd 0=stop/1=−/2=+, spd ≥ 1; 0 = no movement) | `roarm_send_constant_ctrl` (static, in `motor_control.c`) |
 
 How the arm interprets `spd` is defined in the `wave_rover_RoArmM3` repo.

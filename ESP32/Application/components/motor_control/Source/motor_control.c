@@ -13,6 +13,7 @@
 /*******************************************************************************/
 /* C Standard Libraries */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -129,6 +130,14 @@
 /* RoArm-M3 Configuration */
 #define ROARM_GRIPPER_MAX_SPEED     (20)        // T:123 "spd" for the gripper at full trigger
 
+/* Draw requests from the RPi ($DRAW line, see handle_draw_line()). Each request is sent to the
+ * arm as a few copies of the draw glyph command (T=130), spaced out: the arm drops a command that
+ * arrives while it is still handling the previous one (e.g. a jog command), and once it has
+ * started drawing it refuses the remaining copies, so it draws once (see the wave_rover_RoArmM3
+ * repo). Both values are pragmatic: all copies go out within about 0.3 s. */
+#define DRAW_SEND_COUNT             (3)         // Copies of the draw glyph command per request
+#define DRAW_SEND_INTERVAL_MS       (100)       // Time between the copies
+
 /*******************************************************************************/
 /*                                DATA TYPES                                   */
 /*******************************************************************************/
@@ -196,6 +205,31 @@ static esp_err_t direct_motor_control_init(void);
  * @param pvParameters Pointer to task parameters (not used).
  */
 static void motor_task(void *pvParameters);
+
+/**
+ * @brief Find a draw request from the RPi in a UART read and act on it.
+ *
+ * @details The line is "$DRAW,<seq>,<glyph>*<checksum>\n": a request number, the glyph to draw
+ *          (one character, e.g. a digit) and the XOR of all characters between '$' and
+ *          '*' as two hex digits, like the RPi's status line. The handheld ground station repeats
+ *          each request for a while, so that lost radio packets do not lose it (see the
+ *          wave_rover_wireless and wave_rover_pi repos), and every copy has the same <seq>. Only
+ *          a <seq> different from the last one starts a drawing: draw_send_pending() then sends
+ *          it to the arm. A line cut in two by the end of a read is dropped; the next copy comes
+ *          a moment later.
+ *
+ * @param text One UART read, null-terminated
+ * @return true if the read held a valid draw request (new or a repeat), false otherwise
+ */
+static bool handle_draw_line(const char *text);
+
+/**
+ * @brief Send the next copy of the current draw request to the arm, when one is due.
+ *
+ * @details Called on every pass of motor_task, also when no UART data arrived, so the copies
+ *          go out on time (DRAW_SEND_COUNT copies, DRAW_SEND_INTERVAL_MS apart).
+ */
+static void draw_send_pending(void);
 
 /**
  * @brief Map Xbox axis value to PWM duty cycle with deadzone.
@@ -379,6 +413,13 @@ static uint8_t motor_controller_mac[6] = {0xB4, 0x3A, 0x45, 0x89, 0x61, 0x54};
 
 /* Mode selected in motor_init(). Decides how rover_apply_speed() moves the motors. */
 static motor_control_mode_t active_mode = DIRECT_MOTOR_CONTROL;
+
+/* Draw request state (handle_draw_line, draw_send_pending), used by motor_task only */
+static bool is_draw_seq_known = false;      /* false until the first request: its <seq> is always new */
+static unsigned int last_draw_seq = 0;      /* <seq> of the last request acted on */
+static char draw_glyph = 0;                 /* Glyph of the current request */
+static int draw_sends_left = 0;             /* Copies of the current request still to send */
+static int64_t draw_next_send_us = 0;       /* esp_timer time when the next copy is due */
 
 /*******************************************************************************/
 /*                     GLOBAL FUNCTION DEFINITIONS                             */
@@ -745,7 +786,12 @@ static void motor_task(void *pvParameters)
              * comes 1 s later and the RPi only counts as offline after 3 s. */
             bool is_pi_status_found = robot_status_handle_pi_line(rx_buffer);
 
-            if (!is_pi_status_found || strstr(rx_buffer, "S|") != NULL)
+            /* A request to make the RoArm draw a glyph, see handle_draw_line() */
+            bool is_draw_found = handle_draw_line(rx_buffer);
+
+            /* Parse a frame when there is one, and also when the read held nothing known, so
+             * garbage still counts as a parse failure */
+            if ((!is_pi_status_found && !is_draw_found) || strstr(rx_buffer, "S|") != NULL)
             {
                 process_xbox_input(rx_buffer, mode);
             }
@@ -765,10 +811,88 @@ static void motor_task(void *pvParameters)
                 motor_set_speed(0, 0);  // Stop motors
             }
         }
+
+        draw_send_pending();
         
         /* Small delay to prevent task hogging CPU */
         vTaskDelay(pdMS_TO_TICKS(20));
     }
+}
+
+static bool handle_draw_line(const char *text)
+{
+    const char *line = strstr(text, "$DRAW,");
+    if (line == NULL) return false;
+
+    /* Read the line's parts with sscanf. It walks the format from left to right:
+     *  - plain characters ("$DRAW," "," "*") must match the same characters in the line and use them up
+     *  - %u reads digits and stops at the first character that is not one (here the ',')
+     *  - %c takes the next single character, whatever it is
+     *  - %2x reads up to 2 hex digits
+     *  - %n reads nothing: it stores how many characters were read so far, here in line_len
+     *
+     * Example "$DRAW,1,7*06\n":
+     *
+     *    $ D R A W , 1 , 7 * 0 6 \n
+     *    0 1 2 3 4 5 6 7 8 9 10 11 12    <- index in line
+     *                │   │   └──┘
+     *               %u  %c   %2x         seq = 1, glyph = '7', received_checksum = 0x06
+     *                                    %n: 12 characters read, so line_len = 12
+     *
+     * Two checks:
+     *  1. sscanf returns how many values it filled. %n does not count (C17 N2176, 7.21.6.2,
+     *     conversion specifier n), so a whole line gives 3. If something before %n does not
+     *     match, it returns less and the || below stops there.
+     *  2. line[line_len] is the character right after the checksum and must be the line feed.
+     *     sscanf does not care what follows the format, so a line cut off by the end of a read,
+     *     "$DRAW,1,7*0", still gives 3 (%2x reads only the "0"). Then line[11] is the '\0' at the
+     *     end of the read and the line is refused. The checksum alone would not always catch it:
+     *     a real checksum "00" cut to "0" still reads as 0. */
+    unsigned int seq = 0;
+    char glyph = 0;
+    unsigned int received_checksum = 0;
+    int line_len = 0;
+    if (sscanf(line, "$DRAW,%u,%c*%2x%n", &seq, &glyph, &received_checksum, &line_len) != 3 || line[line_len] != '\n') return false;
+
+    /* The checksum covers everything between '$' and '*' */
+    uint8_t checksum = 0;
+    for (const char *c = line + 1; *c != '*'; c++)
+    {
+        checksum ^= (uint8_t)*c;
+    }
+    if (checksum != received_checksum) return false;
+
+    /* A repeat of the request already acted on */
+    if (is_draw_seq_known && seq == last_draw_seq) return true;
+
+    is_draw_seq_known = true;
+    last_draw_seq = seq;
+    draw_glyph = glyph;
+    draw_sends_left = DRAW_SEND_COUNT;
+    draw_next_send_us = esp_timer_get_time();  /* First copy on this pass of motor_task */
+
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Draw request %u: glyph '%c' sent to the RoArm", seq, glyph);
+    ESP_LOGI(TAG, "%s", msg);
+    web_server_print(msg);
+    return true;
+}
+
+static void draw_send_pending(void)
+{
+    if (draw_sends_left == 0 || esp_timer_get_time() < draw_next_send_us) return;
+
+    esp_err_t err = roarm_send_draw_glyph(draw_glyph);
+    if (err != ESP_OK)
+    {
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Draw glyph '%c' not sent to the RoArm: %s", draw_glyph, esp_err_to_name(err));
+        ESP_LOGW(TAG, "%s", msg);
+        web_server_print(msg);
+    }
+
+    draw_sends_left--;
+    draw_next_send_us += (int64_t)DRAW_SEND_INTERVAL_MS * 1000;
 }
 
 static void process_xbox_input(const char* rx_buffer, motor_control_mode_t mode)
