@@ -180,8 +180,29 @@ bool robot_status_handle_pi_line(const char *text)
     const char *line = strstr(text, "$PI,");
     if (line == NULL) return false;
 
-    /* %n gives the number of characters read up to there. It is only set when everything before
-     * it matched, and the line feed after it shows that the checksum was not cut off. */
+    /* Read the line's parts with sscanf. It walks the format from left to right:
+     *  - plain characters ("$PI," "," "*") must match the same characters in the line and use them up
+     *  - %lu and %u read digits and stop at the first character that is not one
+     *  - %2x reads up to 2 hex digits
+     *  - %n reads nothing: it stores how many characters were read so far, here in line_len
+     *
+     * Example "$PI,1234,13*1F\n":
+     *
+     *    $ P I , 1 2 3 4 , 1  3  *  1  F  \n
+     *    0 1 2 3 4 5 6 7 8 9 10 11 12 13 14    <- index in line
+     *            └─────┘   └──┘     └──┘
+     *              %lu      %u       %2x       uptime_s = 1234, flags = 13, received_checksum = 0x1F
+     *                                          %n: 14 characters read, so line_len = 14
+     *
+     * Two checks:
+     *  1. sscanf returns how many values it filled. %n does not count (C17 N2176, 7.21.6.2,
+     *     conversion specifier n), so a whole line gives 3. If something before %n does not
+     *     match, it returns less and the || below stops there.
+     *  2. line[line_len] is the character right after the checksum and must be the line feed.
+     *     sscanf does not care what follows the format, so a line cut off by the end of a read,
+     *     "$PI,1234,13*1", still gives 3 (%2x reads only the "1"). Then line[13] is the '\0' at
+     *     the end of the read and the line is refused. The checksum alone would not always catch
+     *     it: a real checksum "00" cut to "0" still reads as 0. */
     unsigned long uptime_s = 0;
     unsigned int flags = 0;
     unsigned int received_checksum = 0;
