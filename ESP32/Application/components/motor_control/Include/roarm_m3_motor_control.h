@@ -170,7 +170,7 @@ void roarm_control_gripper(float angle_rad);
 void roarm_control_light(uint8_t brightness);
 
 /**
- * @brief Send the arm a request to draw a glyph in the air with its LED ({"T":130,"glyph":"7"})
+ * @brief Send the arm a request to draw a glyph in the air ({"T":130,"glyph":"7"})
  *
  * @details The arm draws one glyph at a time and refuses other commands while it draws.
  *          Which glyphs it knows (the digits 0-9 for now) and how it draws them is defined

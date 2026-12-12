@@ -262,7 +262,7 @@ which picks the backend from the mode stored by `motor_init()`. The public
 | 104 | Move to XYZ | `roarm_move_xyz` |
 | 106 | Gripper angle | `roarm_control_gripper` |
 | 114 | LED brightness | `roarm_control_light` |
-| 130 | Draw a glyph in the air with the LED (`"glyph"`: one character) | `roarm_send_draw_glyph` (sent from `draw_send_pending` in `motor_control.c`) |
+| 130 | Draw a glyph in the air with the arm (`"glyph"`: one character) | `roarm_send_draw_glyph` (sent from `draw_send_pending` in `motor_control.c`) |
 | 123 | Constant-speed joint move (axis, cmd 0=stop/1=−/2=+, spd ≥ 1; 0 = no movement) | `roarm_send_constant_ctrl` (static, in `motor_control.c`) |
 
 How the arm interprets `spd` is defined in the `wave_rover_RoArmM3` repo.
